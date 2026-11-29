@@ -7,6 +7,8 @@ import sys
 import time
 
 report = Path(sys.argv[1])
+authority = int(os.environ['SEAT_CONTEXTD_AUTHORITY_FD'])
+os.set_inheritable(authority, False)
 fds = {}
 for name in os.listdir('/proc/self/fd'):
     try:
@@ -15,6 +17,8 @@ for name in os.listdir('/proc/self/fd'):
         pass
 report.write_text(json.dumps({
     'pid': os.getpid(), 'uid': os.getuid(), 'fds': fds,
+    'authority_cloexec': not os.get_inheritable(authority),
+    'fixture_readable': Path(sys.argv[2]).read_bytes() == b'',
     'env': dict(os.environ),
 }))
 for _ in range(6000):

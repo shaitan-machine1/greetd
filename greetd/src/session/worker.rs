@@ -294,8 +294,11 @@ fn worker(sock: &UnixDatagram) -> Result<(), Error> {
             }
             let foreground = matches!(&tty, TerminalMode::Multiseatd { config, foreground: true } if config.vt != 0);
             context.activate(user.uid.as_raw(), foreground)?;
-            pam.putenv("LIBSEAT_BACKEND=multiseatd")?;
-            pam.putenv(&format!("MULTISEATD_AUTHORITY_FD={}", context.authority()))?;
+            pam.putenv("LIBSEAT_BACKEND=seat-contextd")?;
+            pam.putenv(&format!(
+                "SEAT_CONTEXTD_AUTHORITY_FD={}",
+                context.authority()
+            ))?;
         }
 
         // We are done with PAM, clear variables that the child will not need.

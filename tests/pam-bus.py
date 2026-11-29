@@ -30,13 +30,12 @@ def wait_for(function, seconds=15):
     raise AssertionError(f'timed out: {function}, last={last}')
 
 def contexts(seat='seat-test'):
-    encoded = ''.join(c if c.isascii() and c.isalnum() else '_' + format(ord(c), '02x') for c in seat)
     result = subprocess.run([
         'busctl', '--address=' + address, '--json=short', 'call',
-        'org.SGLogin.Multiseatd1.Seat_' + encoded,
-        '/org/SGLogin/Multiseatd1', 'org.SGLogin.Multiseatd1.Manager', 'ListContexts',
+        'org.SGLogin.SeatContextd',
+        '/org/SGLogin/SeatContextd', 'org.SGLogin.SeatContextd.Manager', 'ListContexts',
     ], capture_output=True, text=True, check=True)
-    return json.loads(result.stdout)['data'][0]
+    return [row for row in json.loads(result.stdout)['data'][0] if row[1] == seat]
 
 def report_path(name):
     path = base / 'reports' / (name + '.json')
@@ -49,7 +48,7 @@ def report(path):
     return json.loads(path.read_text())
 
 def command(path):
-    return [shlex.join(['/usr/bin/python3', str(entry), str(path)])]
+    return [shlex.join(['/usr/bin/python3', str(entry), str(path), '/run/greetd-device-fixture/node-a'])]
 
 class Worker:
     def __init__(self, name, *, user='root', cls='User', **variables):
@@ -77,7 +76,7 @@ class Worker:
     def start(self, cmd):
         assert self.recv() == 'Success'
         self.send({'Args': {'env': ['XDG_SEAT=seat-wrong', 'XDG_VTNR=99',
-                                   'MULTISEATD_AUTHORITY_FD=99'], 'cmd': cmd}})
+                                   'SEAT_CONTEXTD_AUTHORITY_FD=99'], 'cmd': cmd}})
         assert self.recv() == 'Success'
         self.send('Start')
         result = self.recv()
@@ -106,22 +105,25 @@ try:
         data = wait_for(lambda: report(path))
         env = data['env']
         expected_uid = pwd.getpwnam('nobody').pw_uid if name == 'final-user' else 0
-        assert data['uid'] == expected_uid, data
+        assert data['uid'] == expected_uid and data['fixture_readable'], data
         assert env['XDG_SEAT'] == 'seat-test' and 'XDG_VTNR' not in env, env
-        assert env['LIBSEAT_BACKEND'] == 'multiseatd'
-        authority = env['MULTISEATD_AUTHORITY_FD']
-        assert data['fds'][authority].startswith('socket:'), data
+        assert env['LIBSEAT_BACKEND'] == 'seat-contextd'
+        authority = env['SEAT_CONTEXTD_AUTHORITY_FD']
+        assert data['fds'][authority].startswith('socket:') and data['authority_cloexec'], data
         assert not any('unrelated-secret' in value for value in data['fds'].values()), data
         assert 'XDG_RUNTIME_DIR' not in env and 'XDG_SESSION_ID' not in env, env
         assert ('GREETD_SOCK' in env) == (cls == 'Greeter'), env
         rows = contexts()
-        assert len(rows) == 1 and rows[0][1] == 0 and rows[0][2] == [expected_uid], rows
-        assert rows[0][4:] == [True, False, True], rows
-        acl = subprocess.check_output(['getfacl', '-cpn', str(base / 'fixture-a' / 'node')], text=True)
+        assert len(rows) == 1 and rows[0][2] == 0 and rows[0][3] == worker.proc.pid, rows
+        assert rows[0][5:] == [True, False, True], rows
+        # UID grants are device-owner state, not a fabricated context fact.
+        acl = subprocess.check_output(['getfacl', '-cpn', '/run/greetd-device-fixture/node-a'], text=True)
         assert f'user:{expected_uid}:rw-' in acl, acl
         Path(str(path) + '.exit').touch()
         worker.removed()
         assert contexts() == []
+        withdrawn = subprocess.check_output(['getfacl', '-cpn', '/run/greetd-device-fixture/node-a'], text=True)
+        assert f'user:{expected_uid}:rw-' not in withdrawn, withdrawn
         assert worker.proc.poll() is None, 'device result did not precede held PAM close'
         gate.touch()
         if name == 'close-failure':
@@ -187,9 +189,9 @@ try:
         worker.start([shlex.join([str(native), str(path)])])
         worker.removed()
         worker.finish()
-        assert 'native authority consumed' in path.read_text()
+        assert 'native authority retained' in path.read_text()
         assert contexts() == []
-    print('PASS: maintained C libseat consumes identically delegated greeter/user authority')
+    print('PASS: maintained C libseat retains identically delegated greeter/user authority')
 
     # Exercise the real controller, PID sockets, marker files and checked handoff.
     controllers = []
@@ -246,7 +248,7 @@ service = "seat-test"
     Path(str(reports[0][0]) + '.exit').touch()
     wait_for(lambda: report(user_report))
     rows = contexts()
-    assert len(rows) == 1 and rows[0][0] != greeter_id and rows[0][4] is True, rows
+    assert len(rows) == 1 and rows[0][0] != greeter_id and rows[0][5] is True, rows
     user_id = rows[0][0]
     old_pid = reports[0][1]['pid']
     Path(str(reports[0][0]) + '.exit').unlink()
@@ -300,8 +302,16 @@ service = "seat-test"
     Path(str(path) + '.exit').touch()
     assert proc.wait(timeout=18) == 1
     assert 'device teardown is not complete' in (base / 'owner-loss-controller.stderr').read_text()
-    assert len(contexts('seat-other')) == 1 and controllers[1].poll() is None
-    print('PASS: actual daemon owner loss fails closed without controller RPC recovery')
+    # This is one all-seat owner, not the former per-seat daemons. Its loss
+    # withdraws both seats; there is no surviving context API to query here.
+    wait_for(lambda: all('user:0:' not in subprocess.check_output(
+        ['getfacl', '-cpn', '/run/greetd-device-fixture/' + node], text=True)
+        for node in ['node-a', 'node-b']))
+    assert controllers[1].poll() is None
+    Path(str(reports[1][0]) + '.exit').touch()
+    assert controllers[1].wait(timeout=18) == 1
+    assert 'device teardown is not complete' in (base / 'controller-1.stderr').read_text()
+    print('PASS: all-seat owner loss withdraws both seats and every controller fails closed without RPC recovery')
 finally:
     for child in reversed(children):
         if child.poll() is None:

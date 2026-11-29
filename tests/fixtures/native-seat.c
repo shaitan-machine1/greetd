@@ -12,19 +12,19 @@ static void disable(struct libseat *seat, void *data) {
 }
 int main(int argc, char **argv) {
     assert(argc == 2);
-    const char *authority = getenv("MULTISEATD_AUTHORITY_FD");
+    const char *authority = getenv("SEAT_CONTEXTD_AUTHORITY_FD");
     assert(authority);
     int fd = atoi(authority);
     struct libseat_seat_listener listener = { .enable_seat = enable, .disable_seat = disable };
     struct libseat *seat = libseat_open_seat(&listener, NULL);
     assert(seat);
-    assert(!getenv("MULTISEATD_AUTHORITY_FD"));
-    /* The descriptor number can be reused by the broker connection. */
-    assert(fcntl(fd, F_GETFD) < 0 || (fcntl(fd, F_GETFD) & FD_CLOEXEC));
+    assert(getenv("SEAT_CONTEXTD_AUTHORITY_FD"));
+    assert(atoi(getenv("SEAT_CONTEXTD_AUTHORITY_FD")) == fd);
+    assert(fcntl(fd, F_GETFD) & FD_CLOEXEC);
     assert(fcntl(libseat_get_fd(seat), F_GETFD) & FD_CLOEXEC);
     FILE *report = fopen(argv[1], "we");
     assert(report);
-    fprintf(report, "native authority consumed, seat=%s\n", libseat_seat_name(seat));
+    fprintf(report, "native authority retained, seat=%s\n", libseat_seat_name(seat));
     fclose(report);
     assert(libseat_close_seat(seat) == 0);
     return 0;

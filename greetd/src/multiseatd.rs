@@ -1,7 +1,7 @@
 //! The PAM worker owns a context; the controller never owns seat authority.
 use std::os::fd::{AsFd, AsRawFd, RawFd};
 
-use libmultiseatd::{Client, Context};
+use seat_context::{Client, Context};
 use serde::{Deserialize, Serialize};
 
 use crate::{error::Error, pam::session::PamSession};
@@ -34,25 +34,24 @@ pub struct SeatContext {
 
 impl SeatContext {
     pub fn create(config: &Config) -> Result<Self, Error> {
-        let client =
-            Client::system(&config.seat).map_err(|e| format!("multiseatd connect: {e}"))?;
+        let client = Client::system().map_err(|e| format!("seat-contextd connect: {e}"))?;
         let context = client
-            .create_context(config.vt)
-            .map_err(|e| format!("multiseatd CreateContext: {e}"))?;
+            .create_context(&config.seat, config.vt)
+            .map_err(|e| format!("seat-contextd CreateContext: {e}"))?;
         Ok(Self { client, context })
     }
 
     pub fn activate(&self, uid: u32, foreground: bool) -> Result<(), Error> {
         self.client
-            .add_acl_grant(self.context.as_fd(), uid)
-            .map_err(|e| format!("multiseatd AddAclGrant: {e}"))?;
+            .open_acl_access(self.context.as_fd(), uid)
+            .map_err(|e| format!("seat-deviced OpenAccess: {e}"))?;
         self.client
             .activate_context(self.context.id)
-            .map_err(|e| format!("multiseatd ActivateContext: {e}"))?;
+            .map_err(|e| format!("seat-contextd ActivateContext: {e}"))?;
         if foreground {
             self.client
                 .move_to_foreground(self.context.id)
-                .map_err(|e| format!("multiseatd MoveToForeground: {e}"))?;
+                .map_err(|e| format!("seat-contextd MoveToForeground: {e}"))?;
         }
         Ok(())
     }
@@ -64,13 +63,13 @@ impl SeatContext {
     pub fn remove(self) -> Result<(), Error> {
         self.client
             .remove_context(self.context.as_fd())
-            .map_err(|e| format!("multiseatd RemoveContext: {e}").into())
+            .map_err(|e| format!("seat-contextd RemoveContext: {e}").into())
     }
 }
 
 /// Run only in the fresh exec'd PAM worker, before opening bus/PAM descriptors.
 pub fn prepare_worker() -> Result<(), Error> {
-    libmultiseatd::launch::fill_standard_streams()?;
+    seat_context::launch::fill_standard_streams()?;
     nix::unistd::setsid()?;
     if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) } < 0 {
         return Err(std::io::Error::last_os_error().into());
@@ -85,7 +84,7 @@ pub fn prepare_worker() -> Result<(), Error> {
     for fd in 0..=2 {
         // Retain supervisor log pipes and safe PTYs, never a Linux console.
         let replace = fd == 0
-            || libmultiseatd::launch::is_linux_vt(unsafe {
+            || seat_context::launch::is_linux_vt(unsafe {
                 std::os::fd::BorrowedFd::borrow_raw(fd)
             })?;
         if replace && unsafe { libc::dup2(null.as_raw_fd(), fd) } == -1 {

@@ -187,7 +187,7 @@ fn parse_config(config_str: &str) -> Result<ConfigFile, Error> {
                 }
             }
             let seat = maybe_unquote(section.get("seat").ok_or("multiseatd.seat is required")?)?;
-            libmultiseatd::bus_name(&seat).map_err(|e| e.to_string())?;
+            seat_context::validate_seat(&seat).map_err(|e| e.to_string())?;
             let value = maybe_unquote(section.get("vt").ok_or("multiseatd.vt is required")?)?;
             let vt = match value.as_str() {
                 "none" => 0,
