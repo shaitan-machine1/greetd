@@ -138,7 +138,7 @@ fn worker(sock: &UnixDatagram) -> Result<(), Error> {
         };
 
     let mut context = if let TerminalMode::Multiseatd { config, .. } = &tty {
-        let result = multiseatd::prepare_worker().and_then(|()| SeatContext::create(config));
+        let result = multiseatd::prepare_worker().and_then(|()| SeatContext::open(config));
         match result {
             Ok(context) => Some(context),
             Err(error) => {
@@ -276,7 +276,7 @@ fn worker(sock: &UnixDatagram) -> Result<(), Error> {
         pam.open_session(PamFlag::NONE)?;
         opened = true;
 
-        if let Some(context) = &context {
+        if let Some(context) = &mut context {
             if let TerminalMode::Multiseatd { config, .. } = &tty {
                 config.metadata(&mut pam)?;
             }
@@ -429,7 +429,7 @@ fn worker(sock: &UnixDatagram) -> Result<(), Error> {
 
 fn remove_context(sock: &UnixDatagram, context: &mut Option<SeatContext>) -> Result<(), Error> {
     if let Some(context) = context.take() {
-        let result = context.remove();
+        let result = context.close();
         SessionChildToParent::DeviceTeardown(result.clone()).send(sock)?;
         result
     } else {

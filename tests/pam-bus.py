@@ -37,6 +37,19 @@ def contexts(seat='seat-test'):
     ], capture_output=True, text=True, check=True)
     return [row for row in json.loads(result.stdout)['data'][0] if row[1] == seat]
 
+def settle_context(context_id):
+    # Public facts disappear as soon as lifetime ends, before the active slot
+    # and ACLs are necessarily settled. This is explicit fixture recovery,
+    # never a normal controller handoff after a failed teardown.
+    result = subprocess.run([
+        'dbus-send', '--bus=' + address, '--print-reply', '--reply-timeout=1000',
+        '--dest=org.SGLogin.SeatContextd', '/org/SGLogin/SeatContextd',
+        'org.SGLogin.SeatContextd.Manager.CloseContextById', 'string:' + context_id,
+    ], capture_output=True, text=True)
+    # We observed this exact ID on the same live fixture daemon; NotFound
+    # means its concurrent cleanup already completed and erased the record.
+    return result.returncode == 0 or 'Error org.SGLogin.SeatContextd.Error.NotFound:' in result.stderr
+
 def report_path(name):
     path = base / 'reports' / (name + '.json')
     path.write_text('')
@@ -265,9 +278,11 @@ service = "seat-test"
     status = Path(f'/proc/{greeter["pid"]}/status').read_text()
     host = int(next(line.split()[1] for line in status.splitlines() if line.startswith('PPid:')))
     assert b'--session-worker' in Path(f'/proc/{host}/cmdline').read_bytes()
+    crashed_context = rows[0][0]
     os.kill(host, signal.SIGKILL)
     assert controllers[0].wait(timeout=15) == 1
     wait_for(lambda: contexts() == [])
+    wait_for(lambda: settle_context(crashed_context))
     assert 'without device-removal proof' in (base / 'controller-0.stderr').read_text()
     assert controllers[1].poll() is None
     print('PASS: actual PAM worker SIGKILL stops handoff without claiming teardown proof')
@@ -286,6 +301,7 @@ service = "seat-test"
     # successful handoff even if its work can complete after the daemon resumes.
     daemon = int(os.environ['GREETD_TEST_DAEMON_PID'])
     proc, path = restart_controller('timeout-controller')
+    timed_out_context = contexts()[0][0]
     os.kill(daemon, signal.SIGSTOP)
     try:
         Path(str(path) + '.exit').touch()
@@ -293,6 +309,7 @@ service = "seat-test"
     finally:
         os.kill(daemon, signal.SIGCONT)
     wait_for(lambda: contexts() == [])
+    wait_for(lambda: settle_context(timed_out_context))
     assert 'device teardown is not complete' in (base / 'timeout-controller.stderr').read_text()
     print('PASS: actual SDK withdrawal timeout cannot authorize a normal successor')
 

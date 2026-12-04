@@ -4,7 +4,7 @@
 set -eu
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 [ "$(id -u)" -ne 0 ] || { echo 'SKIP: invoke as the normal build user' >&2; exit 77; }
-for command in cargo cc unshare dbus-daemon busctl getfacl timeout python3 readlink realpath; do
+for command in cargo cc unshare dbus-daemon dbus-send busctl getfacl timeout python3 readlink realpath; do
     command -v "$command" >/dev/null 2>&1 || { echo "SKIP: missing $command" >&2; exit 77; }
 done
 [ -n "${SEAT_CONTEXTD_TEST_BINARY:-}" ] && [ -x "$SEAT_CONTEXTD_TEST_BINARY" ] || {

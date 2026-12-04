@@ -43,20 +43,25 @@ runtime-directory discovery is needed.
 
 ## Lifecycle and PAM
 
+See the [greeter seat contract](https://github.com/shaitan-machine1/sglogin/blob/master/docs/greeter-seat-contract.md)
+for the roles and handoff shared by display-manager integrations.
+
 The privileged, exec'd PAM worker connects to the explicitly configured seat,
 pins seat-contextd's root-owned bus owner and creates a fresh context before PAM. Trusted
 XDG_SEAT and, when bound, XDG_VTNR/PAM TTY metadata are supplied to PAM. A non-VT
 session has no XDG_VTNR or greetd-supplied VT TTY. Greetd does not configure,
 attach, switch or reset Linux terminals in this mode.
 
-After overall PAM success, Start grants the final PAM UID and activates the
-context. Only the initial VT-backed greeter requests foreground switching.
+After overall PAM success, Start opens the ACL seat service for the final PAM
+UID, retains its FD in the worker, and activates the context. Only the initial
+VT-backed greeter requests foreground switching.
 Replacement greeters and user sessions do not steal foreground. Greeter and
 desktop launches receive fresh contexts and the same authority-delivery mechanism.
 
-On completion, cancellation or setup failure, RemoveContext is the sole device
-teardown operation. Its checked result is sent before PAM close; no separate ACL
-removal/deactivation or main-process cleanup RPC is used. A normal successor
+On completion, cancellation or setup failure, the worker calls
+`CloseContextById` while it still owns both FDs. Its checked result is sent
+before PAM close; no separate ACL removal/deactivation or main-process cleanup
+RPC is used. The ACL lifetime FD is not inherited by the launched command. A normal successor
 requires positive completed removal. Pending, timeout, daemon owner loss, worker
 death or a missing result stops that controller's normal handoff rather than
 forcing takeover. Later PAM-close errors are separate from device-removal proof.

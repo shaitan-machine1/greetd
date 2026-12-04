@@ -1,5 +1,5 @@
 //! The PAM worker owns a context; the controller never owns seat authority.
-use std::os::fd::{AsFd, AsRawFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 
 use seat_context::{Client, Context};
 use serde::{Deserialize, Serialize};
@@ -30,21 +30,28 @@ impl Config {
 pub struct SeatContext {
     client: Client,
     context: Context,
+    acl_service: Option<OwnedFd>,
 }
 
 impl SeatContext {
-    pub fn create(config: &Config) -> Result<Self, Error> {
+    pub fn open(config: &Config) -> Result<Self, Error> {
         let client = Client::system().map_err(|e| format!("seat-contextd connect: {e}"))?;
         let context = client
-            .create_context(&config.seat, config.vt)
-            .map_err(|e| format!("seat-contextd CreateContext: {e}"))?;
-        Ok(Self { client, context })
+            .open_context(&config.seat, config.vt)
+            .map_err(|e| format!("seat-contextd OpenContext: {e}"))?;
+        Ok(Self {
+            client,
+            context,
+            acl_service: None,
+        })
     }
 
-    pub fn activate(&self, uid: u32, foreground: bool) -> Result<(), Error> {
-        self.client
-            .open_acl_access(self.context.as_fd(), uid)
-            .map_err(|e| format!("seat-deviced OpenAccess: {e}"))?;
+    pub fn activate(&mut self, uid: u32, foreground: bool) -> Result<(), Error> {
+        self.acl_service = Some(
+            self.client
+                .open_acl_access(self.context.as_fd(), uid)
+                .map_err(|e| format!("seat-deviced OpenService (ACL): {e}"))?,
+        );
         self.client
             .activate_context(self.context.id)
             .map_err(|e| format!("seat-contextd ActivateContext: {e}"))?;
@@ -60,10 +67,11 @@ impl SeatContext {
         self.context.as_fd().as_raw_fd()
     }
 
-    pub fn remove(self) -> Result<(), Error> {
+    pub fn close(self) -> Result<(), Error> {
+        // Keep the ACL service and the authority until checked context teardown.
         self.client
-            .remove_context(self.context.as_fd())
-            .map_err(|e| format!("seat-contextd RemoveContext: {e}").into())
+            .close_context_by_id(self.context.id)
+            .map_err(|e| format!("seat-contextd CloseContextById: {e}").into())
     }
 }
 
