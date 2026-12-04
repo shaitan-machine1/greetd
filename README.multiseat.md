@@ -43,7 +43,7 @@ runtime-directory discovery is needed.
 
 ## Lifecycle and PAM
 
-See the [greeter seat contract](https://github.com/shaitan-machine1/sglogin/blob/master/docs/greeter-seat-contract.md)
+See the [greeter seat contract](https://github.com/shaitan-machine1/multiseatd/blob/master/docs/greeter-seat-contract.md)
 for the roles and handoff shared by display-manager integrations.
 
 The privileged, exec'd PAM worker connects to the explicitly configured seat,

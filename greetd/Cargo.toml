@@ -25,4 +25,4 @@ getopts = "0.2"
 thiserror = "1.0"
 async-trait = "0.1"
 enquote = "1.1"
-lib-seat-context = { git = "https://github.com/shaitan-machine1/multiseatd.git", rev = "18dfbbbba00c523f55b7b9ad2eea183401d6a6ea" }
+lib-seat-context = { git = "https://github.com/shaitan-machine1/multiseatd.git", rev = "0c7e09d3d07fc02caa203a5a8ea0e4029a6f3718" }
