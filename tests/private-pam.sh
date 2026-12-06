@@ -79,7 +79,7 @@ export DBUS_SYSTEM_BUS_ADDRESS="$address"
 "$3" --control-socket /run/seat-deviced/control.sock --fixture-root /run/greetd-device-fixture > "$base/daemon-b.log" 2>&1 &
 daemon_b=$!
 # No claimed VTs and no device discovery in either process.
-"$2" --manifest-directory /run/seat-contextd/manifest --lock-file /run/seat-contextd.lock \
+"$2" --manifest-directory /run/seat-contextd/manifest \
     --bus-address "$address" > "$base/daemon-a.log" 2>&1 &
 daemon_a=$!
 export GREETD_TEST_DAEMON_PID="$daemon_a"
